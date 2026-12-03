@@ -61,15 +61,19 @@ python har_ctm.py tune --epochs 200
 python har_ctm.py plot --model models/best_p114_b5.npz
 ```
 
-Common options: `--clauses --T --s --patch --bins --method {auto,mean,median,quantile,uniform,kmeans}
+Common options: `--clauses --T --s --patch --bins --method {auto,mean,median,quantile,quantile_paper,uniform,kmeans}
 --encoding {thermometer,onehot} --state-bits --epochs --runs --seed --eval-every`.
 Use `run --channels total_acc_x total_acc_z ...` to pick a subset of channels.
 
 ## Notes / differences from the paper
 
 * With 1 threshold (2 bins) the threshold is the channel mean (the paper's
-  baseline model); with more bins the thresholds are the `b/bins` quantiles
-  (5 bins → 20 %, 40 %, 60 %, 80 %).
+  baseline model). With more bins, the default (`auto` / `quantile`) uses the
+  `b/bins` quantiles (5 bins → 20 %, 40 %, 60 %, 80 %). The paper instead defines
+  θ_b = Q(b/B) with **B = the number of thresholds**, i.e. 25 %, 50 %, 75 % and
+  100 % for 5 bins (its "four 25 % quantile thresholds"); this is available as
+  `--method quantile_paper`. Its last threshold is the training maximum, so that
+  bit is always 0 and only the three quartiles carry information.
 * The reported test accuracy is the value at the last epoch; the test set is
   never used for model selection (`tune` uses only the validation split).
 * The model size also counts the patch-position literals (the paper does not;
@@ -143,11 +147,28 @@ Every configuration is 3–4 points behind the paper. (Single 200-epoch run:
 boost / position bits on or off makes only noise-level differences (86.6–91.5 %);
 among T ∈ {9,15,25}, s ∈ {3.75, 6} the best is the paper's choice, **T=9, s=3.75**.
 
+**The paper's quantile thresholds** (`--method quantile_paper`, 9×114, 5 bins,
+C=100, T=9, s=3.75 — `results/p114_b5_C100_T9_s3.75_e1000_all_quantile_paper.json`,
+`results/*_val.json`, logs in `results/logs/`):
+
+| | Default Q(.20/.40/.60/.80) | Paper Q(.25/.50/.75/1.0) |
+|---|---|---|
+| Validation, 200 epochs, 2 runs | **90.52 ± 1.02** | 86.22 ± 0.48 |
+| Test, 1000 epochs, 5 runs | **91.15 ± 0.27** | 90.15 ± 0.43 |
+| Train, 1000 epochs, 5 runs | 98.41 ± 0.14 | 96.70 ± 0.30 |
+| WALKING / UP / DOWN | 91.5 / 86.2 / 97.6 | 95.8 / 83.9 / 96.2 |
+| SITTING / STANDING / LAYING | 78.4 / 93.0 / 100 | 77.7 / 87.3 / 100 |
+
+The paper's definition is about 1 point worse on the test set and 4 points worse
+on the validation split, with lower training accuracy: its last threshold (the
+training maximum) never fires, so only three thresholds carry information. Using
+the paper's exact thresholds therefore does **not** close the gap; it widens it.
+
 **Gap to the paper (3.8 points in the 5-run mean: 91.15 vs 94.92 %)**: the
 algorithm, hyperparameters and model size match the paper; training accuracy is
 also lower (98.4 % vs 99.6 %). The gap is similar across all Table 2
 configurations (3–4 points), which points to a shared preprocessing / input
-difference. The paper gives only the library and the hyperparameters; details
-such as the input layout, the 5-bin quantile definition (the text's "Q(b/B)" and
-"25 % quantiles" contradict each other) and data preprocessing are unclear. The
-source of this gap has not been verified.
+difference. The quantile definition is now ruled out (see above). The paper gives
+only the library and the hyperparameters; details such as the bit layout of the
+input tensor and data preprocessing are unclear. The source of this gap has not
+been verified.

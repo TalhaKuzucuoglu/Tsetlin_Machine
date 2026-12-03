@@ -65,7 +65,10 @@ class Booleanizer:
     """n_bins bins per channel -> n_bins-1 thresholds.
 
     method: 'auto' (mean for 2 bins, quantile otherwise), 'mean', 'median',
-            'quantile', 'uniform' (equal width), 'kmeans'
+            'quantile' (Q(b/n_bins): 20/40/60/80 % for 5 bins),
+            'quantile_paper' (the paper's Q(b/B), B = number of thresholds:
+            25/50/75/100 % for 5 bins; the last threshold is the training max),
+            'uniform' (equal width), 'kmeans'
     encoding: 'thermometer' -> n_bins-1 bits  [x > theta_b]
               'onehot'      -> n_bins bits    [bin(x) == b]
     """
@@ -87,6 +90,8 @@ class Booleanizer:
             th = np.median(flat, 1, keepdims=True)
         elif self.method == "quantile":
             th = np.quantile(flat, np.arange(1, k) / k, axis=1).T
+        elif self.method == "quantile_paper":
+            th = np.quantile(flat, np.arange(1, k) / (k - 1), axis=1).T
         elif self.method == "uniform":
             lo, hi = flat.min(1, keepdims=True), flat.max(1, keepdims=True)
             th = lo + (hi - lo) * np.arange(1, k)[None, :] / k

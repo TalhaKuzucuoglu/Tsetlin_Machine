@@ -80,7 +80,8 @@ def config_from_args(a, **over):
 def cfg_name(cfg):
     ch = "all" if len(cfg["channels"]) == len(CHANNELS) else "+".join(cfg["channels"])
     return (f"p{cfg['patch']}_b{cfg['bins']}_C{cfg['clauses']}_T{cfg['T']}_s{cfg['s']}"
-            f"_e{cfg['epochs']}_{ch}")
+            f"_e{cfg['epochs']}_{ch}"
+            + ("" if cfg["method"] == "auto" else f"_{cfg['method']}"))
 
 
 def train_eval(cfg, data, seed, eval_every=0, verbose=True, eval_set="test"):
@@ -316,7 +317,8 @@ def main():
     g.add_argument("--bins", type=int, default=None,
                    help="bins per value = thresholds + 1 (default 5; 2 for modality)")
     g.add_argument("--method", default="auto",
-                   choices=["auto", "mean", "median", "quantile", "uniform", "kmeans"])
+                   choices=["auto", "mean", "median", "quantile", "quantile_paper",
+                            "uniform", "kmeans"])
     g.add_argument("--encoding", default="thermometer", choices=["thermometer", "onehot"])
     g.add_argument("--state-bits", type=int, default=8, help="8 -> 256 TA states")
     g.add_argument("--no-boost", action="store_true",

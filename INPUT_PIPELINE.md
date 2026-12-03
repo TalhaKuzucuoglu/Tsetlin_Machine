@@ -25,7 +25,7 @@ raw signal (9 channels × 128 steps, floating point)
 
 ---
 
-## 1. Raw data — [uci_har.py:26](uci_har.py:26)
+## 1. Raw data — [uci_har.py:20](uci_har.py:20)
 
 The dataset's 561 hand-crafted features are **not used**. Like the paper, we
 read the raw signals in the `Inertial Signals` folder:
@@ -48,10 +48,10 @@ read the raw signals in the `Inertial Signals` folder:
   is needed.
 
 For the modality analysis only the requested channels are selected
-([har_ctm.py:88](har_ctm.py:88)). The later steps work the same way; only `C`
+([har_ctm.py:90](har_ctm.py:90)). The later steps work the same way; only `C`
 gets smaller.
 
-## 2. Computing the thresholds (`fit`) — [uci_har.py:87](uci_har.py:87)
+## 2. Computing the thresholds (`fit`) — [uci_har.py:84](uci_har.py:84)
 
 A Tsetlin Machine can only see 0/1. So each floating-point value is turned into
 questions of the form "is this value greater than this threshold?".
@@ -61,15 +61,28 @@ questions of the form "is this value greater than this threshold?".
   values per channel).
 - **2 bins (1 threshold):** the threshold is the channel mean. This is the
   paper's base model.
-- **5 bins (4 thresholds):** the thresholds are the 20 %, 40 %, 60 % and 80 %
-  quantiles. Each bin holds about 20 % of the data, so each bit is roughly
-  balanced. With equal-width bins, outliers would leave some bits almost never 1.
+- **5 bins (4 thresholds):** by default the thresholds are the 20 %, 40 %, 60 %
+  and 80 % quantiles. Each bin holds about 20 % of the data, so each bit is
+  roughly balanced. With equal-width bins, outliers would leave some bits almost
+  never 1.
+- **The paper's definition** (`--method quantile_paper`): θ_b = Q(b/B) for
+  b = 1…B, where **B is the number of thresholds**. For 4 thresholds this gives
+  the 25 %, 50 %, 75 % and 100 % quantiles, which is what the paper's example
+  calls "four 25 % quantile thresholds". The 100 % quantile is the training
+  maximum, so the 4th bit is always 0 (no test value exceeds it either): in
+  effect the paper uses the three quartiles plus one constant bit. For
+  `total_acc_x` the two definitions give:
+
+  | Definition | Thresholds |
+  |---|---|
+  | Default, Q(.20/.40/.60/.80) | 0.472, 0.878, 0.993, 1.024 |
+  | Paper, Q(.25/.50/.75/1.0) | 0.665, 0.956, 1.019, 2.198 |
 - **The test data never enters the threshold computation.** The test set is
   encoded with the thresholds from training, so there is no data leakage.
 - For comparison, `uniform` (equal width), `kmeans` and `median` are also
   available (the `--method` option).
 
-## 3. Thermometer encoding (`transform`) — [uci_har.py:110](uci_har.py:110)
+## 3. Thermometer encoding (`transform`) — [uci_har.py:109](uci_har.py:109)
 
 For each value, `bit_b = [x > θ_b]` is computed. With 4 thresholds every value
 becomes 4 bits:
@@ -181,16 +194,19 @@ the end of the window; the sliding patch can catch it either way.
 ## Open questions about the input
 
 The most likely source of the ~3–4-point gap to the paper is this input
-pipeline, but this has not been verified. The paper does not state the
-following three points clearly:
+pipeline, but this has not been verified.
 
-1. **Quantile definition:** the thresholds of the 5 bins. The paper's text
-   mentions both "Q(b/B)" (the 20/40/60/80 % we use) and "25 % quantiles", which
-   contradict each other.
-2. **Bit layout:** whether, in the tensor given to the 2D library, the bits are
-   laid out along the channel axis or in a separate dimension.
-3. **Preprocessing:** whether any additional processing was applied to the
-   signals.
+1. **Quantile definition — resolved.** An earlier version of this document said
+   the paper's "Q(b/B)" and "25 % quantiles" contradict each other. They do not:
+   in the paper B is the number of thresholds, so Q(b/B) with B = 4 is exactly
+   the 25/50/75/100 % quantiles. Our default (20/40/60/80 %) differs from the
+   paper; the paper's version is available as `--method quantile_paper` (see the
+   README for its results).
+2. **Bit layout:** the paper does not say whether, in the tensor given to the 2D
+   library, the bits are laid out along the channel axis or in a separate
+   dimension.
+3. **Preprocessing:** the paper does not say whether any additional processing
+   was applied to the signals.
 
-Trying the different options for these three on the validation set would be the
-most direct way to find the source of the gap.
+Trying the different options for the last two on the validation set would be the
+most direct way to find the rest of the gap.
