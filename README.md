@@ -14,6 +14,8 @@ on the real UCI-HAR data and at the paper's scale.
 | `uci_har.py` | UCI-HAR raw-signal loader, subject-disjoint validation split, Booleanizer |
 | `har_ctm.py` | Experiments: `run`, `table2`, `modality`, `tune`, `plot` |
 | `har_plots.py` | The paper's Figures 3–7, confusion matrix, learning curve |
+| `har_cair.py` | Runs the paper's own library (`pyTsetlinMachineParallel` 0.2.1) on UCI-HAR |
+| `third_party/` | That library's PyPI source and the locally built `libTM.dll` (not in git) |
 | `INPUT_PIPELINE.md` | How the input is Booleanized, patched and fed to the TM |
 | `data/UCI HAR Dataset/` | Dataset (archive.ics.uci.edu) |
 | `results/`, `models/`, `figures/` | Outputs (JSON, .npz models, PNG) |
@@ -62,8 +64,24 @@ python har_ctm.py plot --model models/best_p114_b5.npz
 ```
 
 Common options: `--clauses --T --s --patch --bins --method {auto,mean,median,quantile,quantile_paper,uniform,kmeans}
---encoding {thermometer,onehot} --state-bits --epochs --runs --seed --eval-every`.
+--encoding {thermometer,onehot} --layout {time,cair} --state-bits --epochs --runs --seed --eval-every`.
 Use `run --channels total_acc_x total_acc_z ...` to pick a subset of channels.
+`--layout cair` feeds our CTM the same patches the paper's library builds from a
+(9 channels, 128 steps) input (see "The paper's library" below).
+
+### Running the paper's library
+
+`pyTsetlinMachineParallel` is published only as C source that needs GCC with
+OpenMP. On Windows it can be built with MinGW-w64 (e.g. `winget install
+BrechtSanders.WinLibs.POSIX.UCRT`), from the PyPI 0.2.1 source unpacked in
+`third_party/`:
+
+```powershell
+cd third_party\pyTsetlinMachineParallel-0.2.1
+gcc -O3 -fopenmp -shared -static -I pyTsetlinMachineParallel pyTsetlinMachineParallel\ConvolutionalTsetlinMachine.c pyTsetlinMachineParallel\MultiClassConvolutionalTsetlinMachine.c pyTsetlinMachineParallel\Tools.c -o libTM.dll
+cd ..\..
+python har_cair.py --patch 114 --bins 5 --epochs 1000            # add --shuffle, --method quantile_paper
+```
 
 ## Notes / differences from the paper
 
@@ -164,11 +182,48 @@ on the validation split, with lower training accuracy: its last threshold (the
 training maximum) never fires, so only three thresholds carry information. Using
 the paper's exact thresholds therefore does **not** close the gap; it widens it.
 
-**Gap to the paper (3.8 points in the 5-run mean: 91.15 vs 94.92 %)**: the
-algorithm, hyperparameters and model size match the paper; training accuracy is
-also lower (98.4 % vs 99.6 %). The gap is similar across all Table 2
-configurations (3–4 points), which points to a shared preprocessing / input
-difference. The quantile definition is now ruled out (see above). The paper gives
-only the library and the hyperparameters; details such as the bit layout of the
-input tensor and data preprocessing are unclear. The source of this gap has not
-been verified.
+**The paper's library** (`pyTsetlinMachineParallel` 0.2.1, built from its PyPI
+source; 9×114, 5 bins, C=100, T=9, s=3.75, 1000 epochs — `har_cair.py`,
+`results/cair_*.json`, `results/p114_b5_C100_T9_s3.75_e1000_all_cair.json`, logs in
+`results/logs/`):
+
+| | Test % | Train % | WALK / UP / DOWN | SIT / STAND / LAY |
+|---|---|---|---|---|
+| Our CTM, time layout (5 runs) | 91.15 ± 0.27 | 98.41 | 91.5 / 86.2 / 97.6 | 78.4 / 93.0 / 100 |
+| Our CTM, `--layout cair` (5 runs) | 92.03 ± 0.25 | 98.33 | 92.3 / 89.2 / 99.5 | 77.0 / 94.2 / 100 |
+| **Library** (5 runs) | **92.96 ± 0.43** (best epoch 93.64 ± 0.37) | 98.84 ± 0.36 | 91.2 / 92.6 / 99.6 | 80.0 / 94.6 / 100 |
+| Library, shuffled every epoch (1 run) | 92.43 (best 93.89) | 98.59 | 87.5 / 94.1 / 99.8 | 78.4 / 95.1 / 100 |
+| Library, `quantile_paper` (1 run) | 91.08 (best 92.23) | 97.21 | 95.6 / 92.4 / 99.1 | 68.6 / 91.2 / 100 |
+| Paper (5 runs) | 94.92 ± 0.31 | 99.58 | 97.1 / 94.4 / 99.5 | 88.2 / 90.9 / 100 |
+
+Reading the library's source turned up two differences from what the paper
+describes and from our core:
+
+1. **Input layout.** The Python wrapper flattens `X` of shape `(N, dim_x, dim_y, z)`,
+   but the C code (`Tools.c`, `tm_encode`) reads it as `(dim_y, dim_x, z)`. For
+   square images this is the same; for the paper's (9 channels × 128 steps) input
+   with patch (9, 114) the library actually sees the 9 channel signals
+   concatenated into one sequence of 1152 samples, re-cut into 128 rows of 9, and
+   each patch covers 1026 consecutive samples of that sequence, sliding 9 samples
+   at a time. `--layout cair` reproduces exactly these patches in our CTM (checked
+   patch by patch) and gains ~0.9 points, mostly on the stair classes.
+2. **Training.** The library trains on the examples in parallel (one thread per
+   example, shared automata, per-clause locks) and does not shuffle them. Shuffling
+   made no clear difference in one run.
+
+With the library itself, test accuracy rises to 92.96 ± 0.43 % over 5 runs
+(individual runs 92.40–93.72 %) and training accuracy to 98.8 %, close to the
+paper's 99.6 %. Its speed also matches the paper's numbers once the hardware is
+taken into account: 695 ± 5 s per 1000 epochs here (paper: 1844 s on an
+i7-12700H laptop; our numba core: 747 s) and ~7 800 samples/s inference (paper:
+5 056). The shuffled and `quantile_paper` rows are single runs; the paper's
+literal threshold definition is worse with the library too.
+
+**Gap to the paper**: with our own core the gap is 3.8 points (91.15 vs 94.92 %);
+with the paper's library and its settings it is **2.0 points** (92.96 vs 94.92 %,
+5 runs each). Even the best epoch of each run (93.64 ± 0.37 %) stays 1.3 points
+below the paper, so neither run-to-run spread nor reporting the best epoch closes
+it. The input layout explains part of the original gap (see above) and the
+quantile definition is ruled out. The rest is not explained by anything the
+paper states; it may come from preprocessing, a different threshold or input
+arrangement, or another detail the paper does not describe.

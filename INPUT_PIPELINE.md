@@ -193,8 +193,8 @@ the end of the window; the sliding patch can catch it either way.
 
 ## Open questions about the input
 
-The most likely source of the ~3–4-point gap to the paper is this input
-pipeline, but this has not been verified.
+The gap to the paper was 3.8 points with our core and is 2.0 points with the
+paper's own library (92.96 vs 94.92 %; see the README, "The paper's library").
 
 1. **Quantile definition — resolved.** An earlier version of this document said
    the paper's "Q(b/B)" and "25 % quantiles" contradict each other. They do not:
@@ -202,11 +202,23 @@ pipeline, but this has not been verified.
    the 25/50/75/100 % quantiles. Our default (20/40/60/80 %) differs from the
    paper; the paper's version is available as `--method quantile_paper` (see the
    README for its results).
-2. **Bit layout:** the paper does not say whether, in the tensor given to the 2D
-   library, the bits are laid out along the channel axis or in a separate
-   dimension.
+2. **Input layout — partly resolved.** The paper's library
+   (`pyTsetlinMachineParallel` 0.2.1, `MultiClassConvolutionalTsetlinMachine2D`)
+   does not slide its patch the way this document (and the paper's text)
+   describes. Its Python wrapper flattens `X` of shape `(N, dim_x, dim_y, z)`, but
+   its C code (`Tools.c`, `tm_encode`) reads the flat array as `(dim_y, dim_x, z)`:
+
+   ```c
+   image_pos = (y + p_y)*dim_x*dim_z + (x + p_x)*dim_z + z;
+   ```
+
+   With the paper's input `(N, 9, 128, B)` and patch `(9, 114)`, the library sees
+   the 9 channel signals one after another as a single sequence of 1152 samples,
+   cut into 128 rows of 9. Each patch covers 114 rows, i.e. 1026 consecutive
+   samples of that sequence, and slides 9 samples at a time (15 positions, 14
+   position bits, as before). Our CTM can be given exactly these patches with
+   `har_ctm.py --layout cair`; this gains ~0.9 points over the time-major layout
+   (92.03 vs 91.15 %, 5 runs each); the library itself reaches 92.96 ± 0.43 %. We do not know whether the paper used the
+   library this way on purpose, but this is what its stated settings produce.
 3. **Preprocessing:** the paper does not say whether any additional processing
    was applied to the signals.
-
-Trying the different options for the last two on the validation set would be the
-most direct way to find the rest of the gap.

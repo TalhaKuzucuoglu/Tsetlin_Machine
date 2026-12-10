@@ -72,16 +72,36 @@ def mean_std(vals):
 def config_from_args(a, **over):
     cfg = dict(channels=list(CHANNELS), bins=a.bins, method=a.method, encoding=a.encoding,
                patch=a.patch, clauses=a.clauses, T=a.T, s=a.s, state_bits=a.state_bits,
-               boost=not a.no_boost, position=not a.no_position, epochs=a.epochs)
+               boost=not a.no_boost, position=not a.no_position, epochs=a.epochs,
+               layout=a.layout)
     cfg.update(over)
     return cfg
+
+
+def apply_layout(bits, layout):
+    """(N, W, C, B) time-major bits -> the grid the CTM slides over.
+
+    'time': slide along time, the patch covers all channels (as the paper describes).
+    'cair': what pyTsetlinMachineParallel's MultiClassConvolutionalTsetlinMachine2D
+            sees when given X of shape (N, C, W, B) with patch_dim=(C, P): its C code
+            reads the flattened array as (W, C, B), so the channel-major sequence of
+            C*W samples is re-cut into W rows of C values and the patch slides along
+            those rows (Tools.c, tm_encode).
+    """
+    if layout == "time":
+        return bits
+    if layout == "cair":
+        N, W, C, B = bits.shape
+        return np.ascontiguousarray(bits.transpose(0, 2, 1, 3)).reshape(N, W, C, B)
+    raise ValueError(layout)
 
 
 def cfg_name(cfg):
     ch = "all" if len(cfg["channels"]) == len(CHANNELS) else "+".join(cfg["channels"])
     return (f"p{cfg['patch']}_b{cfg['bins']}_C{cfg['clauses']}_T{cfg['T']}_s{cfg['s']}"
             f"_e{cfg['epochs']}_{ch}"
-            + ("" if cfg["method"] == "auto" else f"_{cfg['method']}"))
+            + ("" if cfg["method"] == "auto" else f"_{cfg['method']}")
+            + ("" if cfg.get("layout", "time") == "time" else f"_{cfg['layout']}"))
 
 
 def train_eval(cfg, data, seed, eval_every=0, verbose=True, eval_set="test"):
@@ -92,8 +112,9 @@ def train_eval(cfg, data, seed, eval_every=0, verbose=True, eval_set="test"):
     boo = Booleanizer(cfg["bins"], cfg["method"], cfg["encoding"]).fit(Xtr)
     tm = ConvTsetlinMachine1D(len(CLASSES), cfg["clauses"], cfg["T"], cfg["s"], cfg["patch"],
                               cfg["state_bits"], cfg["boost"], cfg["position"], seed=seed)
-    Ptr = tm.encode(boo.transform(Xtr))
-    Pev = tm.encode(boo.transform(Xev))
+    layout = cfg.get("layout", "time")
+    Ptr = tm.encode(apply_layout(boo.transform(Xtr), layout))
+    Pev = tm.encode(apply_layout(boo.transform(Xev), layout))
 
     curve, t_train = [], 0.0
     for ep in range(1, cfg["epochs"] + 1):
@@ -320,6 +341,9 @@ def main():
                    choices=["auto", "mean", "median", "quantile", "quantile_paper",
                             "uniform", "kmeans"])
     g.add_argument("--encoding", default="thermometer", choices=["thermometer", "onehot"])
+    g.add_argument("--layout", default="time", choices=["time", "cair"],
+                   help="input grid: 'time' (patch slides along time over all channels) or "
+                        "'cair' (how pyTsetlinMachineParallel reads a (C, W) input)")
     g.add_argument("--state-bits", type=int, default=8, help="8 -> 256 TA states")
     g.add_argument("--no-boost", action="store_true",
                    help="disable boost_true_positive_feedback")
