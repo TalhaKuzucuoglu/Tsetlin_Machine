@@ -220,5 +220,12 @@ paper's own library (92.96 vs 94.92 %; see the README, "The paper's library").
    `har_ctm.py --layout cair`; this gains ~0.9 points over the time-major layout
    (92.03 vs 91.15 %, 5 runs each); the library itself reaches 92.96 ± 0.43 %. We do not know whether the paper used the
    library this way on purpose, but this is what its stated settings produce.
+
+   The gain does not come from seeing more of the window (both layouts cover 89 %
+   of the samples, and a 9×128 patch is worse). It comes mostly from the shift
+   range: the 15 positions move the content by up to 126 steps instead of 14. The
+   control layout `--layout circ9 --patch 14` (all channels, circular 9-step
+   shifts, no channel mixing) recovers about two thirds of the gain; see "Why the
+   library's layout helps" in the README.
 3. **Preprocessing:** the paper does not say whether any additional processing
    was applied to the signals.

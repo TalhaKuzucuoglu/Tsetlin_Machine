@@ -64,10 +64,12 @@ python har_ctm.py plot --model models/best_p114_b5.npz
 ```
 
 Common options: `--clauses --T --s --patch --bins --method {auto,mean,median,quantile,quantile_paper,uniform,kmeans}
---encoding {thermometer,onehot} --layout {time,cair} --state-bits --epochs --runs --seed --eval-every`.
+--encoding {thermometer,onehot} --layout {time,cair,circ9} --state-bits --epochs --runs --seed --eval-every`.
 Use `run --channels total_acc_x total_acc_z ...` to pick a subset of channels.
 `--layout cair` feeds our CTM the same patches the paper's library builds from a
-(9 channels, 128 steps) input (see "The paper's library" below).
+(9 channels, 128 steps) input (see "The paper's library" below). `--layout circ9`
+(use with `--patch 14`) is the control experiment for it: all channels, circular
+shifts of 9 steps, no channel mixing.
 
 ### Running the paper's library
 
@@ -207,6 +209,7 @@ describes and from our core:
    each patch covers 1026 consecutive samples of that sequence, sliding 9 samples
    at a time. `--layout cair` reproduces exactly these patches in our CTM (checked
    patch by patch) and gains ~0.9 points, mostly on the stair classes.
+   Why does this layout help? See "Why the library's layout helps" below.
 2. **Training.** The library trains on the examples in parallel (one thread per
    example, shared automata, per-clause locks) and does not shuffle them. Shuffling
    made no clear difference in one run.
@@ -218,6 +221,39 @@ taken into account: 695 ± 5 s per 1000 epochs here (paper: 1844 s on an
 i7-12700H laptop; our numba core: 747 s) and ~7 800 samples/s inference (paper:
 5 056). The shuffled and `quantile_paper` rows are single runs; the paper's
 literal threshold definition is worse with the library too.
+
+**Why the library's layout helps.** It is *not* that a patch sees more of the
+window: in both layouts a patch covers 1026 of the 1152 samples (89 %), and a
+patch covering the whole window with no shifting (9×128) is much worse (87.13 %,
+Table 2). The cair layout differs from the time layout in two other ways:
+
+* **Shift range.** Its 15 positions move the content by 0, 9, …, 126 steps,
+  almost the whole 128-step window, instead of 0–14 steps, so a clause can match a
+  pattern wherever it occurs in the window.
+* **Channel mixing.** A literal that slides past the end of one channel's signal
+  lands on the next channel.
+
+`--layout circ9 --patch 14` keeps the first and removes the second. Each row holds
+9 consecutive time steps of all 9 channels; time wraps around circularly, so a
+patch covers 126 steps of every channel, its 15 positions shift it by 0–126 steps,
+and a literal always stays in its own channel. Test accuracy, as the mean of the
+checkpoints at epochs 500–1000 (every 100) and as the final epoch
+(`results/p14_b5_C100_T9_s3.75_e1000_all_circ9.json`):
+
+| Layout | Shift range | Channel mixing | Epochs 500–1000 % | Final epoch % | WALK / UP / DOWN | SIT / STAND / LAY |
+|---|---|---|---|---|---|---|
+| time, 9×128 (whole window, 5 runs) | 0 | no | – | 87.13 ± 1.16 | | |
+| time, 9×114 (5 runs) | 0–14 | no | 90.85 ± 0.14 | 91.15 ± 0.27 | 91.5 / 86.2 / 97.6 | 78.4 / 93.0 / 100 |
+| circ9, 9×126 (3 runs) | 0–126 | no | 91.76 ± 0.37 | 91.52 ± 0.55 | 91.3 / 90.2 / 99.2 | 72.3 / 96.1 / 100 |
+| cair, 1026 samples (5 runs) | 0–126 | yes | 92.30 ± 0.23 | 92.03 ± 0.25 | 92.3 / 89.2 / 99.5 | 77.0 / 94.2 / 100 |
+
+The wide shift range accounts for roughly 0.9 of the 1.5-point gain (about two
+thirds), with no channel mixing at all. It helps most on the walking classes,
+which are periodic and whose phase within the window varies from example to
+example; it does not help the static postures (SITTING is worse). The remaining
+~0.5 points are not separated by this experiment: channel mixing, cair seeing
+channels 1–7 in full, and the wrap-around seam in circ9 are all candidates, and
+with only 3 circ9 runs the difference is within about one spread.
 
 **Gap to the paper**: with our own core the gap is 3.8 points (91.15 vs 94.92 %);
 with the paper's library and its settings it is **2.0 points** (92.96 vs 94.92 %,

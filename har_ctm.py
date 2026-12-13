@@ -87,12 +87,23 @@ def apply_layout(bits, layout):
             reads the flattened array as (W, C, B), so the channel-major sequence of
             C*W samples is re-cut into W rows of C values and the patch slides along
             those rows (Tools.c, tm_encode).
+    'circ9': control for 'cair' without channel mixing. Each row holds 9 consecutive
+            time steps of all channels; time wraps around circularly, giving
+            2 * (W // 9) = 28 rows. With --patch 14 a patch covers 126 time steps of
+            every channel, and its 15 positions shift it by 0, 9, ..., 126 steps, the
+            same shift range as 'cair', but a literal always stays in its own channel.
     """
     if layout == "time":
         return bits
     if layout == "cair":
         N, W, C, B = bits.shape
         return np.ascontiguousarray(bits.transpose(0, 2, 1, 3)).reshape(N, W, C, B)
+    if layout == "circ9":
+        N, W, C, B = bits.shape
+        S = 9
+        R = 2 * (W // S)
+        t = np.arange(R * S) % W
+        return np.ascontiguousarray(bits[:, t]).reshape(N, R, S * C, B)
     raise ValueError(layout)
 
 
@@ -341,9 +352,10 @@ def main():
                    choices=["auto", "mean", "median", "quantile", "quantile_paper",
                             "uniform", "kmeans"])
     g.add_argument("--encoding", default="thermometer", choices=["thermometer", "onehot"])
-    g.add_argument("--layout", default="time", choices=["time", "cair"],
+    g.add_argument("--layout", default="time", choices=["time", "cair", "circ9"],
                    help="input grid: 'time' (patch slides along time over all channels) or "
-                        "'cair' (how pyTsetlinMachineParallel reads a (C, W) input)")
+                        "'cair' (how pyTsetlinMachineParallel reads a (C, W) input) or "
+                        "'circ9' (all channels, circular 9-step shifts; use --patch 14)")
     g.add_argument("--state-bits", type=int, default=8, help="8 -> 256 TA states")
     g.add_argument("--no-boost", action="store_true",
                    help="disable boost_true_positive_feedback")
